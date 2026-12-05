@@ -11,6 +11,8 @@ permissions:
 jobs:
   package:
     name: Package extension
+    outputs:
+      name: ${{ steps.build.outputs.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -58,3 +60,30 @@ jobs:
           name: qr-lite-smoke
           path: qr-lite-smoke.png
           if-no-files-found: error
+
+  windows-install:
+    name: Load packaged extension on Windows
+    needs: package
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.package.outputs.name }}
+          path: install-input
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Playwright Chromium
+        run: |
+          python -m pip install playwright==1.60.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium --no-shell
+      - name: Verify ZIP and load the unmodified extension
+        run: python tests/install-package.py install-input
+        env:
+          PYTHONUTF8: '1'
