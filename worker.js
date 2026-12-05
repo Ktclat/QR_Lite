@@ -4,6 +4,7 @@ importScripts('vendor/jsQR.js', 'decoder.js', 'bubble.js', 'caoliao.js');
 
 const MENU = 'read-qr-image';
 const CLOUD_MENU = 'read-qr-image-caoliao';
+const CLOUD_CONSENT = 'caoliaoEnabled';
 const TTL = 10 * 60 * 1000;
 const PREFIX = 'qr-result:';
 const LIMITED = {kind: 'limited'};
@@ -18,12 +19,19 @@ chrome.runtime.onInstalled.addListener(() => {
       console.error('Could not refresh the QR menu.');
       return;
     }
-    for (const [id, title] of [[CLOUD_MENU, '用草料解析二维码（上传图片）'], [MENU, '本地解析二维码（不上传）']]) {
+    for (const [id, title] of [[CLOUD_MENU, '解析二维码'], [MENU, '本地解析二维码']]) {
       chrome.contextMenus.create({id, title, contexts: ['image']}, () => {
         if (chrome.runtime.lastError) console.error('Could not register a QR menu.');
       });
     }
   });
+});
+
+// An extension page can check whether the background worker is reachable.
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id === chrome.runtime.id &&
+      sender.url === chrome.runtime.getURL('settings.html') &&
+      message?.type === 'qr-lite:ready') reply({ready:true});
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -32,6 +40,18 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 async function handleMenu(info, tab) {
+  if (info.menuItemId === CLOUD_MENU) {
+    const settings = await chrome.storage.local.get(CLOUD_CONSENT);
+    if (settings[CLOUD_CONSENT] !== true) {
+      // The consent page is an extension page, not hosted or influenced by
+      // the image's website. No image is read, staged or sent at this step.
+      await chrome.tabs.create({
+        windowId: tab.windowId, index: tab.index + 1,
+        url: chrome.runtime.getURL('settings.html') + '?first=1'
+      });
+      return;
+    }
+  }
   let inspection;
   try {
     inspection = await inspectImage(info, tab);

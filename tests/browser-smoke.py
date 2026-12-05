@@ -5,6 +5,7 @@ Loopback host access is injected into a temporary copy for the synthetic event;
 capture authorization is similarly supplied by a test-only <all_urls> grant.
 The shipped extension does not include either host permissions or test hooks.
 """
+import contextlib
 from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import json
@@ -30,22 +31,46 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
     def browser(ext, profile):
         return p.chromium.launch_persistent_context(
             user_data_dir=profile, executable_path=bin_path, channel="chromium" if not bin_path else None,
-            headless=True, viewport={'width':1000,'height':800},
+            headless=os.getenv('QR_HEADED') != '1', viewport={'width':1000,'height':800},
             ignore_default_args=['--disable-extensions'],
-            args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}', '--disable-background-networking', '--enable-unsafe-extension-debugging'])
+            args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}', '--disable-background-networking', '--enable-unsafe-extension-debugging', '--enable-logging=stderr'])
     def find_worker(context, ext):
         if context.service_workers:
             return context.service_workers[0]
-        # On Chromium builds which ignore the command-line load switch,
-        # Playwright uses a debugging pipe that supports loading the unpacked
-        # directory through the official DevTools protocol instead.
-        try:
-            session = context.browser.new_browser_cdp_session()
-            session.send('Extensions.loadUnpacked', {'path':str(ext)})
-        except Exception as exc:
-            print('CDP explicit load:', str(exc), flush=True)
+        session = context.browser.new_browser_cdp_session()
+        # Running through a pipe makes Extensions.loadUnpacked available.
+        loaded = session.send('Extensions.loadUnpacked', {'path':str(ext)})
+        print('Loaded extension',loaded,flush=True)
         workers = context.service_workers
-        return workers[0] if workers else context.wait_for_event('serviceworker', timeout=15000)
+        if workers:
+            return workers[0]
+        try:
+            settings = context.new_page()
+            settings.goto('chrome-extension://' + loaded['id'] + '/settings.html')
+            with contextlib.suppress(Exception):
+                print('Extension page handshake:',settings.evaluate(
+                    "() => chrome.runtime.sendMessage({type:'qr-lite:ready'})"),flush=True)
+            settings.close()
+            workers = context.service_workers
+            return workers[0] if workers else context.wait_for_event('serviceworker', timeout=12000)
+        except Exception:
+            diag=context.new_page()
+            diag.goto('chrome://extensions')
+            try:
+                details=diag.evaluate('''async () => {
+                    if (!chrome?.developerPrivate?.getExtensionsInfo) return 'Developer details unavailable';
+                    return await new Promise(resolve=>chrome.developerPrivate.getExtensionsInfo(
+                       {includeDisabled:true,includeTerminated:true},
+                       items=>resolve((items??[]).map(x=>({
+                         id:x.id,name:x.name,state:x.state,
+                         runtimeErrors:x.runtimeErrors,manifestErrors:x.manifestErrors,installWarnings:x.installWarnings
+                       })))));
+                }''')
+                print('Browser extension diagnostics:',json.dumps(details,ensure_ascii=False),flush=True)
+            except Exception as exc:
+                print('Browser diagnostics unavailable:',str(exc),flush=True)
+            print('Browser targets:',json.dumps(session.send('Target.getTargets')),flush=True)
+            raise
 
     with browser(root, temp / 'unmodified') as installed:
         worker = find_worker(installed, root)

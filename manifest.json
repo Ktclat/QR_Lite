@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "QR Lite · 二维码右键解析",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "浏览器右键解析二维码：支持本地离线解码，或明确选择后用草料官方接口解码。",
   "minimum_chrome_version": "106",
   "permissions": [
@@ -24,5 +24,9 @@
   },
   "host_permissions": [
     "https://api.2dcode.biz/*"
-  ]
+  ],
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": true
+  }
 }

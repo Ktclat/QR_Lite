@@ -8,30 +8,30 @@ const manifest = require('../manifest.json');
 const tab = {id: 1, windowId: 2, index: 3, url: 'https://fixture.test/index'};
 const info = {menuItemId: 'read-qr-image', srcUrl: 'https://fixture.test/qr.png'};
 const box = {x:0,y:0,w:64,h:64,vw:100,vh:100};
-function setup({image = {original:'PNG', box}, after = tab, decode = '文字', secondBox = box, bubble = false}={}) {
+function setup({image = {original:'PNG', box}, after = tab, decode = '文字', secondBox = box, bubble = false, consent = false}={}) {
   let installed, clicked, n = 0;
   const screenshots = [], tabs = [], overlays = [], menus = [], uploads = [], stored = {};
   const ch = {
-    runtime:{onInstalled:{addListener(fn){installed=fn}}, getURL:p=>'chrome-extension://test/'+p},
+    runtime:{onInstalled:{addListener(fn){installed=fn}},onMessage:{addListener(){}}, getURL:p=>'chrome-extension://test/'+p},
     contextMenus:{removeAll(fn){fn()},create(value,done){menus.push(value);done()},onClicked:{addListener(fn){clicked=fn}}},
     scripting:{async executeScript({args,target}){
       if(target.documentIds){overlays.push({args,target});return [{result:bubble}]}
       return [{documentId:'first',result:args[1]?image:{box:secondBox}}]
     }},
     tabs:{async query(){return [n++===0?tab:after]},async captureVisibleTab(){screenshots.push(1);return 'SCREENSHOT'},async create(value){tabs.push(value)}},
-    storage:{session:{async get(){return stored},async set(value){Object.assign(stored,value)},async remove(){}}}
+    storage:{local:{async get(key){return {[key]:consent}}},session:{async get(){return stored},async set(value){Object.assign(stored,value)},async remove(){}}}
   };
   const context = vm.createContext({chrome:ch,importScripts(){},displayBubble(){},atob,Blob,decodeWithCaoliao:async blob=>{uploads.push(blob);return {kind:"found",value:"草料",source:"caoliao",count:1}},console,crypto:{randomUUID:()=> 'one'}});
   vm.runInContext(source, context);
   // Replace only the binary decoder: browser smoke tests cover real image data.
   context.tryDecode=async () => decode;
-  return {inspect:(i=info)=>context.inspectImage(i,tab),handle:()=>context.handleMenu(info,tab),registered:()=>{installed();return menus},clicked:()=>clicked,screenshots,tabs,overlays,uploads,stored};
+  return {inspect:(i=info)=>context.inspectImage(i,tab),handle:(i=info)=>context.handleMenu(i,tab),registered:()=>{installed();return menus},clicked:()=>clicked,screenshots,tabs,overlays,uploads,stored};
 }
 test('uses image-only menu and scoped permissions', () => {
   const menus=setup().registered();
   assert.equal(menus.length,2);
-  assert.match(menus[0].title,/草料.*上传图片/);
-  assert.match(menus[1].title,/本地.*不上传/);
+  assert.equal(menus[0].title,'解析二维码');
+  assert.equal(menus[1].title,'本地解析二维码');
   for(const m of menus) assert.deepEqual(Array.from(m.contexts),['image']);
   assert.deepEqual(manifest.host_permissions,['https://api.2dcode.biz/*']);
   assert.equal(manifest.content_scripts, undefined);
@@ -79,4 +79,19 @@ test('cloud sends only original pixels; local mode never calls the provider', as
   await t.inspect();
   assert.equal(t.uploads.length,1);
   assert.equal(t.screenshots.length,0);
+});
+
+test('the renamed menu opens trusted consent before reading or transmitting any image',async()=>{
+  const cloudInfo={...info,menuItemId:'read-qr-image-caoliao'};
+  const image={original:'data:image/png;base64,AA==',box};
+  const unopened=setup({image});
+  await unopened.handle(cloudInfo);
+  assert.equal(unopened.uploads.length,0);
+  assert.equal(unopened.screenshots.length,0);
+  assert.equal(unopened.overlays.length,0);
+  assert.equal(unopened.tabs[0].url,'chrome-extension://test/settings.html?first=1');
+  const allowed=setup({image, consent:true});
+  await allowed.handle(cloudInfo);
+  assert.equal(allowed.uploads.length,1);
+  assert.equal(allowed.tabs[0].url,'chrome-extension://test/result.html#one');
 });

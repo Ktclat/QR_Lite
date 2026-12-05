@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR Lite 设置</title>
+  <link rel="stylesheet" href="result.css">
+  <script src="settings.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img alt="" src="icons/48.png" width="48" height="48">
+      <div><p class="brand">QR Lite · 设置</p><h1>草料在线解析</h1></div>
+    </header>
+    <p class="detail">开启后，右键选择「解析二维码」会把选中的图片发送给草料二维码的公开接口。不会发送标签页截图或原图网址。在这次开启之前，图片没有上传。</p>
+    <p class="detail">登录码和支付码建议选「本地解析二维码」，不会联网。开启后也可以随时回到此页关闭。</p>
+    <div class="actions">
+      <button id="toggle" type="button" disabled>读取设置中…</button>
+      <button id="close" type="button">关闭页面</button>
+    </div>
+    <p id="feedback" role="status"></p>
+    <footer>QR Lite 是独立扩展，不是草料官方产品。</footer>
+  </main>
+</body>
+</html>
