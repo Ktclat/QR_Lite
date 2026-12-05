@@ -31,13 +31,27 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
         return p.chromium.launch_persistent_context(
             user_data_dir=profile, executable_path=bin_path, channel="chromium" if not bin_path else None,
             headless=True, viewport={'width':1000,'height':800},
-            args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}', '--disable-background-networking'])
+            ignore_default_args=['--disable-extensions'],
+            args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}', '--disable-background-networking', '--enable-unsafe-extension-debugging'])
+    def find_worker(context, ext):
+        if context.service_workers:
+            return context.service_workers[0]
+        # On Chromium builds which ignore the command-line load switch,
+        # Playwright uses a debugging pipe that supports loading the unpacked
+        # directory through the official DevTools protocol instead.
+        try:
+            session = context.browser.new_browser_cdp_session()
+            session.send('Extensions.loadUnpacked', {'path':str(ext)})
+        except Exception as exc:
+            print('CDP explicit load:', str(exc), flush=True)
+        workers = context.service_workers
+        return workers[0] if workers else context.wait_for_event('serviceworker', timeout=15000)
+
     with browser(root, temp / 'unmodified') as installed:
-        workers = installed.service_workers
-        worker = workers[0] if workers else installed.wait_for_event('serviceworker', timeout=10000)
-        assert worker.evaluate('chrome.runtime.getManifest().host_permissions === undefined')
+        worker = find_worker(installed, root)
+        assert worker.evaluate('chrome.runtime.getManifest().host_permissions')==['https://api.2dcode.biz/*']
         assert worker.evaluate('typeof chrome.contextMenus.create') == 'function'
-        print('PASS shipped extension service worker loads with no host permissions', flush=True)
+        print('PASS shipped extension service worker loads with only the official API host', flush=True)
 
     ext = temp / 'integration-ext'
     shutil.copytree(root, ext)
@@ -46,8 +60,7 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
     (ext / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
 
     with browser(ext, temp / 'integration') as context:
-        workers = context.service_workers
-        worker = workers[0] if workers else context.wait_for_event('serviceworker', timeout=10000)
+        worker = find_worker(context, ext)
         page = context.pages[0]
         page.goto(f'{base}/tests/qr-demo.html')
         snapshots = os.environ.get('QR_SMOKE_OUTPUT')

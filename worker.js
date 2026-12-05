@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 'use strict';
-importScripts('vendor/jsQR.js', 'decoder.js', 'bubble.js');
+importScripts('vendor/jsQR.js', 'decoder.js', 'bubble.js', 'caoliao.js');
 
 const MENU = 'read-qr-image';
+const CLOUD_MENU = 'read-qr-image-caoliao';
 const TTL = 10 * 60 * 1000;
 const PREFIX = 'qr-result:';
 const LIMITED = {kind: 'limited'};
@@ -17,14 +18,16 @@ chrome.runtime.onInstalled.addListener(() => {
       console.error('Could not refresh the QR menu.');
       return;
     }
-    chrome.contextMenus.create({id: MENU, title: '解析二维码', contexts: ['image']}, () => {
-      if (chrome.runtime.lastError) console.error('Could not register the QR menu.');
-    });
+    for (const [id, title] of [[CLOUD_MENU, '用草料解析二维码（上传图片）'], [MENU, '本地解析二维码（不上传）']]) {
+      chrome.contextMenus.create({id, title, contexts: ['image']}, () => {
+        if (chrome.runtime.lastError) console.error('Could not register a QR menu.');
+      });
+    }
   });
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== MENU || !Number.isInteger(tab?.id)) return;
+  if (![MENU, CLOUD_MENU].includes(info.menuItemId) || !Number.isInteger(tab?.id)) return;
   void handleMenu(info, tab).catch(() => console.error('Could not display the QR result.'));
 });
 
@@ -33,10 +36,9 @@ async function handleMenu(info, tab) {
   try {
     inspection = await inspectImage(info, tab);
   } catch {
-    inspection = LIMITED;
+    inspection = info.menuItemId === CLOUD_MENU ? {...LIMITED, source:'caoliao'} : LIMITED;
   }
-  const {kind, value, documentId, box} = inspection;
-  const result = kind === 'found' ? {kind, value} : {kind};
+  const {documentId, box, ...result} = inspection;
   // Pin injection to the document that was read, never a replacement page.
   if (documentId) {
     try {
@@ -58,8 +60,10 @@ function matchesActive(tab, current) {
 }
 
 async function inspectImage(info, tab) {
+  const cloud = info.menuItemId === CLOUD_MENU;
+  const limited = cloud ? {...LIMITED, source:'caoliao'} : LIMITED;
   if (typeof info.srcUrl !== 'string' || !/^(?:https?:|data:image\/|blob:|file:)/i.test(info.srcUrl)) {
-    return LIMITED;
+    return limited;
   }
 
   const frameId = Number.isInteger(info.frameId) ? info.frameId : 0;
@@ -69,7 +73,13 @@ async function inspectImage(info, tab) {
   });
   const image = injection?.result;
   const location = {documentId: injection?.documentId, box: image?.box};
-  if (!image) return {...LIMITED, ...location};
+  if (!image) return {...limited, ...location};
+  if (cloud) {
+    // Never send a tab screenshot, source URL, or protected page content.
+    if (!image.original) return {...limited, ...location};
+    const result = await decodeWithCaoliao(pngBlob(image.original));
+    return {...result, ...location};
+  }
 
   if (image.original) {
     const value = await tryDecode(image.original);
