@@ -1,4 +1,4 @@
-"""Chromium integration smoke. Run with playwright and CHROME_BIN installed.
+"""Chromium integration smoke. Run with Playwright and its bundled Chromium installed.
 
 This simulates dispatch at the background handler, not a native menu click.
 Loopback host access is injected into a temporary copy for the synthetic event;
@@ -18,7 +18,6 @@ from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parent.parent
 expected = (root / 'tests/payload.txt').read_text(encoding='utf-8')
-bin_path = os.getenv('CHROME_BIN')
 server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=root))
 other = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=root))
 for item in (server, other):
@@ -30,10 +29,12 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
     temp = Path(temp)
     def browser(ext, profile):
         return p.chromium.launch_persistent_context(
-            user_data_dir=profile, executable_path=bin_path, channel="chromium" if not bin_path else None,
+            user_data_dir=profile, channel="chromium",
             headless=os.getenv('QR_HEADED') != '1', viewport={'width':1000,'height':800},
             ignore_default_args=['--disable-extensions'],
             args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}', '--disable-background-networking', '--enable-unsafe-extension-debugging', '--enable-logging=stderr'])
+    print('Playwright bundled Chromium:', p.chromium.executable_path, flush=True)
+
     def find_worker(context, ext):
         if context.service_workers:
             return context.service_workers[0]

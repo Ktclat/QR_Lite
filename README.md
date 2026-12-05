@@ -9,7 +9,7 @@
 
 ## 在 Windows 上安装
 
-1. 下载源码 ZIP，完整解压。
+1. 打开 [GitHub Actions](https://github.com/Ktclat/QR_Lite/actions/workflows/test.yml)，在成功运行的「Package extension」任务对应的 Artifacts 中下载 `QR_Lite-<版本>`，再解压其中的 `QR_Lite-<版本>.zip`。也可以直接下载源码 ZIP 并解压。
 2. 打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`。
 3. 开启「开发者模式」，点击「加载已解压的扩展程序」，选择直接包含 `manifest.json` 的目录。安装后不要移动目录。
 4. 从 0.2.0 升级时，到扩展管理页重载。新版新增了对草料 API 域名的访问权限。
@@ -25,6 +25,6 @@
 
 ## 开发与许可证
 
-安装不需要构建。运行 `node --test tests/*.test.cjs` 执行单元测试。浏览器回归可在安装 Python Playwright 和 Chromium 后运行 `python tests/browser-smoke.py`；它模拟右键事件并检查实际浏览器里的气泡，不等同于在 Windows 上实点菜单。
+安装不需要编译。每次推送到 `main` 都会在单元测试通过后打包 ZIP 和 SHA-256 校验文件；也可从 Actions 手动运行。浏览器回归独立报告，不把「打包成功」当成「浏览器验证通过」。运行 `node --test tests/*.test.cjs` 执行单元测试。浏览器回归可在安装 Python Playwright 和 Chromium 后运行 `python tests/browser-smoke.py`；它模拟右键事件并检查实际浏览器里的气泡，不等同于在 Windows 上实点菜单。
 
 项目使用 [MIT 许可证](LICENSE)。内置的 [jsQR 1.4.0](https://github.com/cozmo/jsQR/tree/v1.4.0) 使用 Apache-2.0，见 `vendor/jsQR.LICENSE`。未复制或嵌入草料网页代码，云端解析只使用其公开 API。
