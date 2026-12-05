@@ -1,0 +1,112 @@
+"""Chromium integration smoke. Run with playwright and CHROME_BIN installed.
+
+This simulates dispatch at the background handler, not a native menu click.
+Loopback host access is injected into a temporary copy for the synthetic event;
+capture authorization is similarly supplied by a test-only <all_urls> grant.
+The shipped extension does not include either host permissions or test hooks.
+"""
+from functools import partial
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+import json
+import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+from threading import Thread
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parent.parent
+expected = (root / 'tests/payload.txt').read_text(encoding='utf-8')
+bin_path = os.getenv('CHROME_BIN')
+server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=root))
+other = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=root))
+for item in (server, other):
+    Thread(target=item.serve_forever, daemon=True).start()
+base = f'http://127.0.0.1:{server.server_port}'
+other_url = f'http://127.0.0.1:{other.server_port}/tests/demo-qr.png'
+
+with TemporaryDirectory() as temp, sync_playwright() as p:
+    temp = Path(temp)
+    def browser(ext, profile):
+        return p.chromium.launch_persistent_context(
+            user_data_dir=profile, executable_path=bin_path, channel="chromium" if not bin_path else None,
+            headless=True, viewport={'width':1000,'height':800},
+            args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}', '--disable-background-networking'])
+    with browser(root, temp / 'unmodified') as installed:
+        workers = installed.service_workers
+        worker = workers[0] if workers else installed.wait_for_event('serviceworker', timeout=10000)
+        assert worker.evaluate('chrome.runtime.getManifest().host_permissions === undefined')
+        assert worker.evaluate('typeof chrome.contextMenus.create') == 'function'
+        print('PASS shipped extension service worker loads with no host permissions', flush=True)
+
+    ext = temp / 'integration-ext'
+    shutil.copytree(root, ext)
+    manifest = json.loads((ext / 'manifest.json').read_text(encoding='utf-8'))
+    manifest['host_permissions'] = ['<all_urls>']
+    (ext / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+
+    with browser(ext, temp / 'integration') as context:
+        workers = context.service_workers
+        worker = workers[0] if workers else context.wait_for_event('serviceworker', timeout=10000)
+        page = context.pages[0]
+        page.goto(f'{base}/tests/qr-demo.html')
+        snapshots = os.environ.get('QR_SMOKE_OUTPUT')
+        cdp = context.new_cdp_session(page)
+        def tree(node):
+            yield node
+            for branch in ('children', 'shadowRoots'):
+                for child in node.get(branch, []):
+                    yield from tree(child)
+        def rendered():
+            document=cdp.send('DOM.getDocument', {'depth':-1,'pierce':True})['root']
+            return [
+                child
+                for node in tree(document)
+                if node.get('shadowRootType') == 'closed'
+                for child in tree(node)
+            ]
+        def dispatch(src, kind, value=None):
+            page.locator('#qr').evaluate("""(img,src)=>{img.src=src;return img.decode()}""", src)
+            page.bring_to_front()
+            before=len(context.pages)
+            worker.evaluate("""async srcUrl=>{
+                const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+                return handleMenu({menuItemId: 'read-qr-image', srcUrl, frameId:0},tab);
+            }""", src)
+            nodes=rendered()
+            assert len(context.pages)==before, 'result fell back to a new tab'
+            assert any(n['nodeValue']==kind for n in nodes), str(nodes)[:1200]
+            if value is not None:
+                field=next(n for n in nodes if n['nodeName']=='TEXTAREA')
+                obj=cdp.send('DOM.resolveNode', {'nodeId':field['nodeId']})['object']['objectId']
+                payload=cdp.send('Runtime.callFunctionOn', {
+                    'objectId':obj,
+                    'functionDeclaration':'function(){return this.value}',
+                    'returnByValue':True
+                })['result']['value']
+                assert payload==value,(payload,value)
+                assert not any(n['nodeName']=='A' for n in nodes)
+                if snapshots and value==expected:
+                    page.screenshot(path=snapshots)
+            else:
+                assert not any(n['nodeName']=='TEXTAREA' for n in nodes)
+            page.keyboard.press('Escape')
+            assert not rendered(), 'Escape did not close the bubble'
+            print('PASS',src,kind,flush=True)
+        dispatch(base+'/tests/demo-qr.png','已解析二维码',expected)
+        dispatch(other_url,'已解析二维码',expected)
+        dispatch(base+'/tests/text-only-qr.png','已解析二维码','javascript:alert("仍然只作为文本")')
+        dispatch(base+'/tests/no-qr.png','没有识别到二维码')
+
+        # A browser-internal tab blocks script injection. Keep the permission
+        # failure visible via the isolated extension result tab.
+        page.goto('chrome://version')
+        page.bring_to_front()
+        with context.expect_page(timeout=10000) as new_result:
+            worker.evaluate("""async srcUrl=>{
+                const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+                return handleMenu({menuItemId:'read-qr-image',srcUrl,frameId:0},tab);
+            }""", base+'/tests/demo-qr.png')
+        view=new_result.value
+        view.get_by_role('heading',name='无法读取这张图片').wait_for()
+        print('PASS browser-internal page falls back to the isolated result tab',flush=True)

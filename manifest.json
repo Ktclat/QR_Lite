@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "QR Lite · 二维码右键解析",
+  "version": "0.2.0",
+  "description": "右键图片，本地解析二维码。仅显示内容，不自动访问链接。",
+  "minimum_chrome_version": "106",
+  "permissions": ["contextMenus", "activeTab", "scripting", "storage"],
+  "background": {"service_worker": "worker.js"},
+  "icons": {"16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png"},
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'"
+  }
+}

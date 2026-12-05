@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>二维码解析结果</title>
+  <link rel="stylesheet" href="result.css">
+  <script src="result.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img alt="" src="icons/48.png" width="48" height="48">
+      <div><p class="brand">二维码右键解析</p><h1 id="heading">正在读取结果</h1></div>
+    </header>
+    <p id="detail" class="detail"></p>
+    <section id="response" hidden>
+      <label for="payload">二维码内容</label>
+      <textarea id="payload" readonly spellcheck="false" dir="auto" rows="6"></textarea>
+      <div class="actions"><button type="button" id="copy">复制内容</button><span role="status" id="feedback"></span></div>
+    </section>
+    <footer>本地解析 · 不上传图片 · 不自动打开链接</footer>
+  </main>
+</body>
+</html>
