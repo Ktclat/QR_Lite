@@ -37,7 +37,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force evidence | Out-Null
           @'
-          import ctypes, http.server, json, os, pathlib, socket, subprocess, threading, time, urllib.request
+          import ctypes, http.server, json, os, pathlib, socket, subprocess, threading, time, urllib.parse
           ctypes.windll.shcore.SetProcessDpiAwareness(2)
           from PIL import ImageGrab
           from playwright.sync_api import sync_playwright
@@ -164,7 +164,7 @@ jobs:
 
                   phase = 'cloud first-use setting, no consent'
                   open_menu('解析二维码','05-online')
-                  settings = wait(lambda: next((p for p in ctx.pages if p.url.startswith('chrome-extension://') and p.url.endswith('settings.html')),None))
+                  settings = wait(lambda: next((p for p in ctx.pages if p.url.startswith('chrome-extension://') and urllib.parse.urlsplit(p.url).path == '/settings.html' and urllib.parse.parse_qs(urllib.parse.urlsplit(p.url).query).get('first') == ['1']),None))
                   assert settings.locator('#toggle').inner_text(timeout=8000) == '同意并开启'
                   shot('06-consent-not-granted')
                   print('PASS: short menu label opened explicit consent without enabling upload',flush=True)
@@ -190,8 +190,9 @@ jobs:
                   payload = netlog.read_bytes()
                   netlog.unlink()
                   assert b'api.2dcode.biz' not in payload,'A QR API network event was recorded'
+                  print('PASS: browser network log contains no QR API request',flush=True)
               else:
-                  print('NetLog unavailable',flush=True)
+                  raise RuntimeError('Browser network log unavailable')
               server.shutdown()
           '@ | Set-Content -Encoding utf8 windows-native-menu.py
           python windows-native-menu.py
