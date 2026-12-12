@@ -1,0 +1,193 @@
+name: QR Lite original ZIP native menu acceptance
+on:
+  push:
+    branches: ['test/qr-lite-windows-native']
+    paths: ['.github/workflows/windows-native-menu.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 9
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: '15934199797'
+          run-id: '47525322761'
+          github-token: ${{ github.token }}
+          path: original
+      - name: Verify and extract original installation package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = @(Get-ChildItem original -Recurse -File -Filter 'QR_Lite-0.3.1.zip')
+          if ($package.Count -ne 1) { throw 'Expected the original inner ZIP' }
+          $hash = (Get-FileHash $package[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Original archive: $hash"
+          if ($hash -ne 'f5e427cce9bfc0236060e11970b404410525277e42fed122d113bae2e30eb391') { throw 'Original ZIP hash mismatch' }
+          Expand-Archive $package[0].FullName -DestinationPath "$env:RUNNER_TEMP/qr-original"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.60.0 pywinauto==0.6.9 pillow==12.2.0
+      - name: Use stock Chrome with normal extension installation and native input
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          @'
+          import ctypes, http.server, json, os, pathlib, socket, subprocess, threading, time, urllib.request
+          ctypes.windll.shcore.SetProcessDpiAwareness(2)
+          from PIL import ImageGrab
+          from playwright.sync_api import sync_playwright
+          from pywinauto import Desktop, mouse
+          from pywinauto.keyboard import send_keys
+
+          out = pathlib.Path('evidence').resolve()
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          root = temp / 'qr-original' / 'QR_Lite-0.3.1'
+          assert json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version'] == '0.3.1'
+          chrome = next(p for k in ['ProgramFiles', 'ProgramFiles(x86)']
+                        if (p := pathlib.Path(os.environ[k]) / 'Google/Chrome/Application/chrome.exe').exists())
+          desk = Desktop(backend='uia')
+          def shot(name):
+              ImageGrab.grab(all_screens=True).save(out / (name + '.png'))
+          def wait(f, limit=15):
+              end = time.monotonic() + limit
+              while time.monotonic() < end:
+                  v = f()
+                  if v:
+                      return v
+                  time.sleep(.25)
+              raise RuntimeError('UI element or state did not appear: ' + f.__name__)
+          def read_clip():
+              return subprocess.check_output(['pwsh', '-NoProfile', '-Command',
+                  '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Write((Get-Clipboard -Raw))']).decode('utf-8').replace('\r\n','\n')
+          def uia(name, kind):
+              for w in desk.windows(process=proc.pid, visible_only=True):
+                  if w.element_info.name == name and w.element_info.control_type == kind:
+                      return w
+                  for e in w.descendants(control_type=kind):
+                      if e.element_info.name == name and e.is_visible() and e.rectangle().width() > 0:
+                          return e
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def __init__(self,*a,**kw):
+                  super().__init__(*a,directory=str(root/'tests'),**kw)
+          server = http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          with socket.socket() as sock:
+              sock.bind(('127.0.0.1',0))
+              port = sock.getsockname()[1]
+          url = f'http://127.0.0.1:{port}'
+          netlog = out / 'netlog-private.json'
+          proc = subprocess.Popen([str(chrome), '--no-first-run', '--no-default-browser-check',
+              '--disable-background-networking', '--force-renderer-accessibility', '--lang=en-US',
+              '--start-maximized', '--remote-debugging-address=127.0.0.1', f'--remote-debugging-port={port}',
+              f'--user-data-dir={temp / "qr-stock-profile"}', f'--log-net-log={netlog}',
+              '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'chrome://extensions/'])
+          phase = 'foreground'
+          try:
+              window = wait(lambda: next((w for w in desk.windows(process=proc.pid, visible_only=True)
+                                          if w.class_name().startswith('Chrome_WidgetWin')), None))
+              window.set_focus()
+              if ctypes.windll.user32.GetForegroundWindow() != window.handle:
+                  raise RuntimeError('No foreground desktop; not an extension failure')
+              shot('01-stock-browser')
+              with sync_playwright() as pw:
+                  browser = pw.chromium.connect_over_cdp(url,timeout=20000)
+                  phase = 'install via extensions page'
+                  print('Browser version:', browser.version, flush=True)
+                  ctx = browser.contexts[0]
+                  page = next((p for p in ctx.pages if p.url.startswith('chrome://extensions')),None) or ctx.new_page()
+                  if not page.url.startswith('chrome://extensions'):
+                      page.goto('chrome://extensions/')
+                  page.bring_to_front()
+                  dev = page.locator('extensions-toolbar #devMode')
+                  dev.wait_for(timeout=10000)
+                  if dev.get_attribute('aria-pressed') != 'true' and dev.get_attribute('aria-checked') != 'true':
+                      dev.click(timeout=10000)
+                  page.locator('extensions-toolbar #loadUnpacked').click(timeout=10000,no_wait_after=True)
+                  folder = wait(lambda: uia('Select Folder','Button'))
+                  folder_root = folder.top_level_parent()
+                  folder_root.set_focus()
+                  subprocess.run(['pwsh','-NoProfile','-Command','Set-Clipboard -Value $env:QR_PATH'],
+                                 env={**os.environ,'QR_PATH':str(root)}, check=True)
+                  send_keys('%d^v{ENTER}',pause=.15)
+                  time.sleep(1)
+                  wait(lambda: uia('Select Folder','Button')).click_input()
+                  page.locator('extensions-item').filter(has_text='QR Lite').wait_for(timeout=12000)
+                  shot('02-loaded')
+                  print('PASS: unmodified ZIP loaded through chrome://extensions',flush=True)
+
+                  phase = 'native image menu'
+                  page.goto(f'http://127.0.0.1:{server.server_port}/qr-demo.html')
+                  page.locator('#qr').wait_for(timeout=10000)
+                  page.bring_to_front()
+                  def open_menu(label, prefix):
+                      screen = page.locator('#qr').evaluate('''e => {
+                        const r = e.getBoundingClientRect(), d = devicePixelRatio;
+                        return [Math.round((screenX+(outerWidth-innerWidth)/2+r.x+r.width/2)*d),
+                          Math.round((screenY+outerHeight-innerHeight+r.y+r.height/2)*d)];
+                      }''')
+                      mouse.click(button='right',coords=tuple(screen))
+                      time.sleep(.7)
+                      shot(prefix+'-menu')
+                      direct = uia(label,'MenuItem')
+                      if not direct:
+                          parent = wait(lambda: uia('QR Lite · 二维码右键解析','MenuItem'))
+                          mouse.move(coords=parent.rectangle().mid_point())
+                          direct = wait(lambda: uia(label,'MenuItem'))
+                      shot(prefix+'-choice')
+                      direct.click_input()
+                  open_menu('本地解析二维码','03-local')
+                  phase = 'result copy and dismiss'
+                  copy = wait(lambda: uia('复制内容','Button'))
+                  shot('04-result')
+                  copy.click_input()
+                  expected = '本地解析演示\nhttps://example.com/demo\n<二维码内容只是文字>'
+                  assert wait(lambda: read_clip() == expected), 'Clipboard differed from original three-line payload'
+                  send_keys('{ESC}')
+                  assert wait(lambda: uia('复制内容','Button') is None), 'Esc did not close result'
+                  print('PASS: native local menu, visible copy button, exact clipboard, Esc',flush=True)
+
+                  phase = 'cloud first-use setting, no consent'
+                  open_menu('解析二维码','05-online')
+                  settings = wait(lambda: next((p for p in ctx.pages if p.url.startswith('chrome-extension://') and p.url.endswith('settings.html')),None))
+                  assert settings.locator('#toggle').inner_text(timeout=8000) == '同意并开启'
+                  shot('06-consent-not-granted')
+                  print('PASS: short menu label opened explicit consent without enabling upload',flush=True)
+          except Exception:
+              print('FAILED PHASE:',phase,flush=True)
+              try:
+                  shot('99-failed-phase')
+              except Exception:
+                  pass
+              raise
+          finally:
+              for w in desk.windows(process=proc.pid,visible_only=True):
+                  try:
+                      w.close()
+                  except Exception:
+                      pass
+              try:
+                  proc.wait(10)
+              except subprocess.TimeoutExpired:
+                  proc.terminate()
+                  proc.wait(5)
+              if netlog.exists():
+                  payload = netlog.read_bytes()
+                  netlog.unlink()
+                  assert b'api.2dcode.biz' not in payload,'A QR API network event was recorded'
+              else:
+                  print('NetLog unavailable',flush=True)
+              server.shutdown()
+          '@ | Set-Content -Encoding utf8 windows-native-menu.py
+          python windows-native-menu.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: stock-windows-chrome-evidence
+          path: evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 7
