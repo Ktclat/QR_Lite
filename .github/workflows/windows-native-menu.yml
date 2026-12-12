@@ -109,12 +109,23 @@ jobs:
                       dev.click(timeout=10000)
                   page.locator('extensions-toolbar #loadUnpacked').click(timeout=10000,no_wait_after=True)
                   folder = wait(lambda: uia('Select Folder','Button'))
-                  folder_root = folder.top_level_parent()
-                  folder_root.set_focus()
+                  def get_dialog():
+                      hwnd = ctypes.windll.user32.GetForegroundWindow()
+                      klass = ctypes.create_unicode_buffer(256)
+                      ctypes.windll.user32.GetClassNameW(hwnd,klass,256)
+                      return hwnd if klass.value == '#32770' else None
+                  dialog = wait(get_dialog)
+                  shot('02a-folder-before')
                   subprocess.run(['pwsh','-NoProfile','-Command','Set-Clipboard -Value $env:QR_PATH'],
                                  env={**os.environ,'QR_PATH':str(root)}, check=True)
-                  send_keys('%d^v{ENTER}',pause=.15)
+                  assert get_dialog() == dialog, 'Folder dialog not active; not an extension failure'
+                  send_keys('%d',pause=.2)
+                  time.sleep(.35)
+                  assert get_dialog() == dialog
+                  send_keys('^v{ENTER}',pause=.2)
                   time.sleep(1)
+                  assert get_dialog() == dialog
+                  shot('02b-folder-at-target')
                   wait(lambda: uia('Select Folder','Button')).click_input()
                   page.locator('extensions-item').filter(has_text='QR Lite').wait_for(timeout=12000)
                   shot('02-loaded')
