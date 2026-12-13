@@ -15,14 +15,17 @@ version=$(node -e '
 name="QR_Lite-$version"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-install="$tmp/$name"
+install="$tmp/extension"
 mkdir -p "$install"
-cp -R -- LICENSE README.md manifest.json worker.js decoder.js caoliao.js bubble.js \
+cp -R -- LICENSE README.md INSTALL.txt manifest.json worker.js decoder.js caoliao.js bubble.js \
   result.css result.html result.js settings.html settings.js icons vendor "$install/"
 mkdir -p "$install/tests"
 cp -- tests/qr-demo.html tests/demo-qr.png "$install/tests/"
-(cd "$tmp" && zip -q -r "$name.zip" "$name")
+# The folder created by Windows “Extract All” is itself the extension root.
+(cd "$install" && zip -q -r "$tmp/$name.zip" .)
 unzip -tq "$tmp/$name.zip"
+# Refuse to publish if a package ever adds the extra directory level back.
+unzip -p "$tmp/$name.zip" manifest.json | cmp - "$install/manifest.json"
 cp -- "$tmp/$name.zip" "$out/$name.zip"
 (cd "$out" && sha256sum "$name.zip" | tee "$name.zip.sha256" && sha256sum -c "$name.zip.sha256")
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then

@@ -9,11 +9,13 @@
 
 ## 在 Windows 上安装
 
-1. 打开 [GitHub Actions](https://github.com/Ktclat/QR_Lite/actions/workflows/test.yml)，在成功运行的「Package extension」任务对应的 Artifacts 中下载 `QR_Lite-<版本>`，再解压其中的 `QR_Lite-<版本>.zip`。也可以直接下载源码 ZIP 并解压。
-2. 打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`。
-3. 开启「开发者模式」，点击「加载已解压的扩展程序」，选择直接包含 `manifest.json` 的目录。安装后不要移动目录。
-4. 从 0.2.0 升级时，到扩展管理页重载。新版新增了对草料 API 域名的访问权限。
-5. 想先试用，可打开包内 `tests/qr-demo.html`。浏览器打开这个文件前，在扩展详情页开启「允许访问文件网址」。普通网页不用开启。
+1. 如果已拿到单独的 `QR_Lite-<版本>.zip`，用 Windows「全部解压缩」解压一次。若从 [GitHub Actions](https://github.com/Ktclat/QR_Lite/actions/workflows/test.yml) 下载的是 Artifacts 外层 ZIP，先从里面取出安装用的 `QR_Lite-<版本>.zip`，再对它使用「全部解压缩」。不需要 `.sha256` 文件来安装。
+2. 打开 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions`。打开「开发者模式」，点「加载已解压的扩展程序」。Edge 窗口较窄时，「开发者模式」可能在左上角的侧栏菜单里。
+3. 选择刚解压出来的文件夹。打开这个文件夹，应当**立即看到 `manifest.json`**，不用再进一层。不要选择 ZIP 文件或 ZIP 内的虚拟文件夹；装好后不要移走目录。
+4. 回到一个普通网页，右键点击二维码图片，在 QR Lite 子菜单选择「本地解析二维码」。如果用包内的 `tests/qr-demo.html` 测试，需要在扩展详情中临时允许访问文件网址；普通网页不需要。
+
+若浏览器提示找不到清单，先核对所选目录。若提示管理员或组织禁止加载，请保留策略，不要尝试关闭安全功能。QR Lite 是桌面 Chrome / Edge 扩展，不能装到 Android Chrome。
+
 
 ## 图片与隐私
 

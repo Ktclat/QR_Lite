@@ -16,10 +16,11 @@ digest, name = archive.with_suffix(".zip.sha256").read_text(encoding="utf-8").sp
 assert name == archive.name and sha256(archive.read_bytes()).hexdigest() == digest
 with TemporaryDirectory(prefix="qr-lite-") as tmp, sync_playwright() as p:
     temp = Path(tmp)
+    extension = (temp / "Extracted ZIP").resolve()
     with ZipFile(archive) as zipped:
         assert zipped.testzip() is None
-        zipped.extractall(temp / "Extracted ZIP")
-    extension = (temp / "Extracted ZIP" / archive.stem).resolve()
+        assert zipped.namelist().count("manifest.json") == 1, "Expected manifest.json at ZIP root"
+        zipped.extractall(extension)
     manifest = json.loads((extension / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["manifest_version"] == 3
     with p.chromium.launch_persistent_context(
