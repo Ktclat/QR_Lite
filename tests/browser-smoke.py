@@ -127,7 +127,10 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             };
         }''')
         def dispatch(src, kind, value=None, online=False, badge=None, posts=0):
-            page.locator('#qr').evaluate("""(img,src)=>{img.src=src;return img.decode()}""", src)
+            page.locator('#qr').evaluate("""async (img,src)=>{
+                img.src=src; await img.decode();
+                await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            }""", src)
             page.bring_to_front()
             before=len(context.pages)
             worker.evaluate("""async ({srcUrl,online})=>{
@@ -137,7 +140,7 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             nodes=rendered()
             assert worker.evaluate('apiPosts.length') == posts
             if badge is not None:
-                assert any(badge in n['nodeValue'] for n in nodes if n.get('nodeValue')), badge
+                assert any(badge in n['nodeValue'] for n in nodes if n.get('nodeValue')), (badge,[n['nodeValue'] for n in nodes if n.get('nodeValue')])
             assert len(context.pages)==before, 'result fell back to a new tab'
             assert any(n['nodeValue']==kind for n in nodes), str(nodes)[:1200]
             if value is not None:
@@ -163,6 +166,10 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
         dispatch(base+'/tests/no-qr.png','没有识别到二维码')
         dispatch(base+'/tests/demo-qr.png','已解析二维码','cloud fixture',online=True,badge='草料解析',posts=1)
         dispatch(other_url+'?cors=1','已解析二维码','cloud fixture',online=True,badge='草料解析',posts=2)
+        # Synthetic dispatches are much faster than native clicks. The browser
+        # limits captureVisibleTab to two calls per second; prior fixtures can
+        # already have consumed that budget.
+        page.wait_for_timeout(1050)
         dispatch(other_url,'已解析二维码',expected,online=True,badge='已改用本地识别',posts=2)
         for post in worker.evaluate('apiPosts'):
             assert post[:4]==['https://api.2dcode.biz/v1/read-qr-code','POST','omit','image/png']
