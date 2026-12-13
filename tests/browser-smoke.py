@@ -8,6 +8,7 @@ The shipped extension does not include either host permissions or test hooks.
 import contextlib
 from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from urllib.parse import urlsplit
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,18 @@ from playwright.sync_api import sync_playwright
 root = Path(__file__).resolve().parent.parent
 expected = (root / 'tests/payload.txt').read_text(encoding='utf-8')
 server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=root))
-other = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=root))
+requests = []
+class RemoteImage(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if urlsplit(self.path).query == 'cors=1':
+            requests.append((self.headers.get('Origin'), self.headers.get('Cookie'), self.headers.get('Referer')))
+        super().do_GET()
+    def end_headers(self):
+        if urlsplit(self.path).query == 'cors=1':
+            self.send_header('Access-Control-Allow-Origin','*')
+            self.send_header('Cache-Control','no-store')
+        super().end_headers()
+other = ThreadingHTTPServer(('127.0.0.1', 0), partial(RemoteImage, directory=root))
 for item in (server, other):
     Thread(target=item.serve_forever, daemon=True).start()
 base = f'http://127.0.0.1:{server.server_port}'
@@ -47,7 +59,7 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             return workers[0]
         try:
             settings = context.new_page()
-            settings.goto('chrome-extension://' + loaded['id'] + '/settings.html')
+            settings.goto('chrome-extension://' + loaded['id'] + '/result.html')
             with contextlib.suppress(Exception):
                 print('Extension page handshake:',settings.evaluate(
                     "() => chrome.runtime.sendMessage({type:'qr-lite:ready'})"),flush=True)
@@ -104,15 +116,28 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
                 if node.get('shadowRootType') == 'closed'
                 for child in tree(node)
             ]
-        def dispatch(src, kind, value=None):
+        worker.evaluate('''() => {
+            globalThis.apiPosts = [];
+            globalThis.fetch = async (url, opts) => {
+                const image = opts.body.get('file');
+                const bitmap = await createImageBitmap(image);
+                apiPosts.push([String(url), opts.method, opts.credentials, image.type, bitmap.width, bitmap.height]);
+                bitmap.close();
+                return new Response(JSON.stringify({code:0,data:{contents:['cloud fixture']}}));
+            };
+        }''')
+        def dispatch(src, kind, value=None, online=False, badge=None, posts=0):
             page.locator('#qr').evaluate("""(img,src)=>{img.src=src;return img.decode()}""", src)
             page.bring_to_front()
             before=len(context.pages)
-            worker.evaluate("""async srcUrl=>{
+            worker.evaluate("""async ({srcUrl,online})=>{
                 const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-                return handleMenu({menuItemId: 'read-qr-image', srcUrl, frameId:0},tab);
-            }""", src)
+                return handleMenu({menuItemId: online ? 'read-qr-image-caoliao' : 'read-qr-image', srcUrl, frameId:0},tab);
+            }""", {'srcUrl':src,'online':online})
             nodes=rendered()
+            assert worker.evaluate('apiPosts.length') == posts
+            if badge is not None:
+                assert any(badge in n['nodeValue'] for n in nodes if n.get('nodeValue')), badge
             assert len(context.pages)==before, 'result fell back to a new tab'
             assert any(n['nodeValue']==kind for n in nodes), str(nodes)[:1200]
             if value is not None:
@@ -136,6 +161,13 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
         dispatch(other_url,'已解析二维码',expected)
         dispatch(base+'/tests/text-only-qr.png','已解析二维码','javascript:alert("仍然只作为文本")')
         dispatch(base+'/tests/no-qr.png','没有识别到二维码')
+        dispatch(base+'/tests/demo-qr.png','已解析二维码','cloud fixture',online=True,badge='草料解析',posts=1)
+        dispatch(other_url+'?cors=1','已解析二维码','cloud fixture',online=True,badge='草料解析',posts=2)
+        dispatch(other_url,'已解析二维码',expected,online=True,badge='已改用本地识别',posts=2)
+        for post in worker.evaluate('apiPosts'):
+            assert post[:4]==['https://api.2dcode.biz/v1/read-qr-code','POST','omit','image/png']
+            assert post[4:]==[360,360], post
+        assert any(origin==base and cookie is None and referer is None for origin,cookie,referer in requests), requests
 
         # A browser-internal tab blocks script injection. Keep the permission
         # failure visible via the isolated extension result tab.

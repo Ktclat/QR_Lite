@@ -18,7 +18,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 install="$tmp/extension"
 mkdir -p "$install"
 cp -R -- LICENSE README.md INSTALL.txt manifest.json worker.js decoder.js caoliao.js bubble.js \
-  result.css result.html result.js settings.html settings.js icons vendor "$install/"
+  result.css result.html result.js icons vendor "$install/"
 mkdir -p "$install/tests"
 cp -- tests/qr-demo.html tests/demo-qr.png "$install/tests/"
 # The folder created by Windows “Extract All” is itself the extension root.

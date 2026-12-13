@@ -34,7 +34,7 @@ async function render() {
     document.getElementById('response').hidden = false;
   } else if (record.kind === 'none') {
     heading.textContent = '没有识别到二维码';
-    detail.textContent = '请试试更清晰的原图，或让整张二维码和白边完整显示后再解析。';
+    detail.textContent = (record.source === 'local-fallback' ? '原图不能上传，已尝试本地识别。' : '') + '请让整张二维码和白边完整显示后再解析。';
   } else if (record.kind === 'service-error') {
     heading.textContent = '草料解析暂不可用';
     detail.textContent = '可稍后再试，或回到原网页选择本地解析。';
@@ -43,7 +43,7 @@ async function render() {
     detail.textContent = record.kind === 'too-large' ? '图片超过 6 MB，没有上传。' : '返回内容过多，请逐个解析。';
   } else {
     heading.textContent = '无法读取这张图片';
-    detail.textContent = record.source === 'caoliao' ? '原图不可读取，没有上传。请单独打开原图，或改用本地解析。' : '请尝试在普通网页中打开图片原图。受限浏览器页面、部分嵌入页面或被遮挡的图片可能无法读取。';
+    detail.textContent = record.source === 'caoliao' ? '浏览器不允许读取此图片，且不能从页面内识别。没有上传。' : '请尝试在普通网页中打开图片原图。受限浏览器页面、部分嵌入页面或被遮挡的图片可能无法读取。';
   }
 }
 

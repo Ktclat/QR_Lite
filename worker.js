@@ -4,7 +4,6 @@ importScripts('vendor/jsQR.js', 'decoder.js', 'bubble.js', 'caoliao.js');
 
 const MENU = 'read-qr-image';
 const CLOUD_MENU = 'read-qr-image-caoliao';
-const CLOUD_CONSENT = 'caoliaoEnabled';
 const TTL = 10 * 60 * 1000;
 const PREFIX = 'qr-result:';
 const LIMITED = {kind: 'limited'};
@@ -13,7 +12,7 @@ const MAX_SIDE = 1800;
 const MAX_DECODED = 8192;
 
 chrome.runtime.onInstalled.addListener(() => {
-  // onInstalled also fires on updates. Register a single item each time.
+  // onInstalled also fires on updates. Refresh both image actions each time.
   chrome.contextMenus.removeAll(() => {
     if (chrome.runtime.lastError) {
       console.error('Could not refresh the QR menu.');
@@ -30,7 +29,7 @@ chrome.runtime.onInstalled.addListener(() => {
 // An extension page can check whether the background worker is reachable.
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id === chrome.runtime.id &&
-      sender.url === chrome.runtime.getURL('settings.html') &&
+      sender.url === chrome.runtime.getURL('result.html') &&
       message?.type === 'qr-lite:ready') reply({ready:true});
 });
 
@@ -40,18 +39,6 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 async function handleMenu(info, tab) {
-  if (info.menuItemId === CLOUD_MENU) {
-    const settings = await chrome.storage.local.get(CLOUD_CONSENT);
-    if (settings[CLOUD_CONSENT] !== true) {
-      // The consent page is an extension page, not hosted or influenced by
-      // the image's website. No image is read, staged or sent at this step.
-      await chrome.tabs.create({
-        windowId: tab.windowId, index: tab.index + 1,
-        url: chrome.runtime.getURL('settings.html') + '?first=1'
-      });
-      return;
-    }
-  }
   let inspection;
   try {
     inspection = await inspectImage(info, tab);
@@ -89,15 +76,18 @@ async function inspectImage(info, tab) {
   const frameId = Number.isInteger(info.frameId) ? info.frameId : 0;
   const [injection] = await chrome.scripting.executeScript({
     target: {tabId: tab.id, frameIds: [frameId]},
-    func: collectImage, args: [info.srcUrl, true, MAX_SIDE]
+    func: collectImage, args: [info.srcUrl, true, MAX_SIDE, cloud]
   });
   const image = injection?.result;
   const location = {documentId: injection?.documentId, box: image?.box};
   if (!image) return {...limited, ...location};
-  if (cloud) {
-    // Never send a tab screenshot, source URL, or protected page content.
-    if (!image.original) return {...limited, ...location};
+  if (cloud && image.original) {
+    // The upload path only accepts an export of the selected image itself.
+    // A rendered page capture is always decoded locally, never uploaded.
     const result = await decodeWithCaoliao(pngBlob(image.original));
+    if (result.kind === 'found' || result.kind === 'result-too-large') return {...result, ...location};
+    const value = await tryDecode(image.original);
+    if (value !== null) return {kind: 'found', value, source: 'local-fallback', ...location};
     return {...result, ...location};
   }
 
@@ -108,7 +98,7 @@ async function inspectImage(info, tab) {
 
   // A cross-origin image can taint a canvas. Use its visible pixels without
   // fetching the image or asking for access to every website.
-  if (frameId !== 0 || !image.box) return {...(image.original ? NONE : LIMITED), ...location};
+  if (frameId !== 0 || !image.box) return {...(image.original ? NONE : limited), ...location};
   const [active] = await chrome.tabs.query({active: true, windowId: tab.windowId});
   if (!matchesActive(tab, active)) return LIMITED;
   const shot = await chrome.tabs.captureVisibleTab(tab.windowId, {format: 'png'});
@@ -116,16 +106,17 @@ async function inspectImage(info, tab) {
   if (!matchesActive(tab, after)) return LIMITED;
   const [recheck] = await chrome.scripting.executeScript({
     target: {tabId: tab.id, frameIds: [frameId]},
-    func: collectImage, args: [info.srcUrl, false, MAX_SIDE]
+    func: collectImage, args: [info.srcUrl, false, MAX_SIDE, false]
   });
   if (recheck?.documentId !== injection.documentId ||
       JSON.stringify(recheck?.result?.box) !== JSON.stringify(image.box)) return LIMITED;
   const value = await tryDecode(shot, image.box);
-  return value !== null ? {kind: 'found', value, ...location} : {...NONE, ...location};
+  const source = cloud ? {source: 'local-fallback'} : {};
+  return value !== null ? {kind: 'found', value, ...source, ...location} : {...NONE, ...source, ...location};
 }
 
 // Runs on demand in an isolated script world, not as a persistent content script.
-function collectImage(src, includeOriginal, maxSide) {
+async function collectImage(src, includeOriginal, maxSide, allowAnonymousRefetch = false) {
   const list = Array.from(document.images);
   // Include open shadow roots, e.g. images within web components.
   const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT);
@@ -160,23 +151,67 @@ function collectImage(src, includeOriginal, maxSide) {
     });
     if (boxes.length === 1) box = boxes[0];
   }
+  function toPng(image) {
+    const width = image.naturalWidth ?? image.width;
+    const height = image.naturalHeight ?? image.height;
+    const ratio = Math.min(1, maxSide / Math.max(width, height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(width * ratio));
+    c.height = Math.max(1, Math.round(height * ratio));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(image, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  }
   let original = null;
   if (includeOriginal) {
     // A picture/srcset may set .src to a fallback different from what was clicked.
-    // Only attempt originals whose actual loaded resource matches the click.
     for (const img of matches.slice(0, 3)) {
       try {
-        const ratio = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(img.naturalWidth * ratio));
-        c.height = Math.max(1, Math.round(img.naturalHeight * ratio));
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, c.width, c.height);
-        ctx.drawImage(img, 0, 0, c.width, c.height);
-        original = c.toDataURL('image/png');
+        original = toPng(img);
         break;
-      } catch { /* A tainted canvas intentionally falls back to visible pixels. */ }
+      } catch { /* Cross-origin images may taint the canvas. */ }
+    }
+    if (!original && allowAnonymousRefetch) {
+      let reader, bitmap;
+      try {
+        const url = new URL(src);
+        if (['http:', 'https:'].includes(url.protocol) && url.origin !== location.origin &&
+            !url.username && !url.password) {
+          // Read only the exact clicked URL if its server authorizes CORS.
+          // No cookies, referrer, redirects or additional host permission.
+          const response = await fetch(url, {
+            mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer',
+            redirect: 'error', signal: AbortSignal.timeout(2800)
+          });
+          const mime = (response.headers.get('content-type') || '').split(';')[0].trim();
+          if (response.ok && /^image\/(png|jpeg|webp|gif|avif|bmp|x-icon)$/i.test(mime)) {
+            reader = response.body?.getReader();
+            if (reader) {
+              const pieces = [];
+              let total = 0;
+              for (;;) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                total += value.byteLength;
+                if (total > 8 * 1024 * 1024) throw new Error('Image too large');
+                pieces.push(value);
+              }
+              if (total) {
+                bitmap = await createImageBitmap(new Blob(pieces, {type: mime}));
+                original = toPng(bitmap);
+              }
+            }
+          } else {
+            await response.body?.cancel();
+          }
+        }
+      } catch { /* When no original is accessible, never upload a page capture. */ }
+      finally {
+        bitmap?.close();
+        try { await reader?.cancel(); } catch {}
+      }
     }
   }
   return {original, box};

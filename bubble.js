@@ -86,14 +86,16 @@ function displayBubble(result, anchor) {
       actions.append(copy,status);
       if (result.source === 'caoliao') {
         card.append(make('p',null, result.count > 1 ? '草料解析 · 共 ' + result.count + ' 个二维码' : '草料解析 · 链接不自动打开'));
+      } else if (result.source === 'local-fallback') {
+        card.append(make('p',null, '已改用本地识别'));
       }
       card.append(out,actions);
     } else {
-      const hint = result.kind === 'none' ? '试试更清晰的原图，保留二维码四周的空白。' :
+      const hint = result.kind === 'none' ? (result.source === 'local-fallback' ? '原图不能上传，已尝试本地识别。请让整张二维码和白边显示在网页内再试。' : '试试更清晰的原图，保留二维码四周的空白。') :
         result.kind === 'service-error' ? '草料接口未返回可用结果。可稍后再试，或选择本地解析。' :
         result.kind === 'too-large' ? '这张图超出 6 MB 上传限制，没有上传。可选用本地解析。' :
         result.kind === 'result-too-large' ? '草料返回内容过多，未展示截断结果。可以逐个二维码解析。' :
-        result.source === 'caoliao' ? '原图不可读取，没有上传。可单独打开图片原图，或改用本地解析。' :
+        result.source === 'caoliao' ? '浏览器不允许读取此图片，且不能从页面内识别。没有上传。' :
         '试试在普通网页中单独打开图片原图。';
       card.append(make('p',null,hint));
     }

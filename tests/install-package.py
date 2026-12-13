@@ -36,7 +36,6 @@ with TemporaryDirectory(prefix="qr-lite-") as tmp, sync_playwright() as p:
         assert worker.evaluate("chrome.runtime.getManifest().version") == manifest["version"]
         assert worker.evaluate("typeof chrome.contextMenus.create") == "function"
         settings = browser.new_page()
-        settings.goto(worker.url.rsplit("/", 1)[0] + "/settings.html")
-        expect(settings.get_by_role("heading", name="草料在线解析")).to_be_visible()
-        expect(settings.locator("#toggle")).to_be_enabled()
-        print(f"PASS: {archive.name} loads in bundled Chromium on {sys.platform}; settings are usable.")
+        settings.goto(worker.url.rsplit("/", 1)[0] + "/result.html")
+        expect(settings.get_by_role("heading", name="结果已过期")).to_be_visible()
+        print(f"PASS: {archive.name} loads in bundled Chromium on {sys.platform}; result page is usable.")
