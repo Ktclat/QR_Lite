@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "QR Lite · 二维码右键解析",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "右键解析二维码。解析二维码会把所选图片发送给草料；本地解析二维码不会上传。",
   "minimum_chrome_version": "106",
   "permissions": [

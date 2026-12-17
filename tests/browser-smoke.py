@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from playwright.sync_api import sync_playwright
@@ -126,7 +127,11 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
                 return new Response(JSON.stringify({code:0,data:{contents:['cloud fixture']}}));
             };
         }''')
-        def dispatch(src, kind, value=None, online=False, badge=None, posts=0):
+        def snapshot(suffix=''):
+            if snapshots:
+                target = Path(snapshots)
+                page.screenshot(path=target.with_name(target.stem + suffix + target.suffix))
+        def dispatch(src, kind, value=None, online=False, badge=None, posts=0, preview=None, check_copy=False):
             page.locator('#qr').evaluate("""async (img,src)=>{
                 img.src=src; await img.decode();
                 await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -153,14 +158,30 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
                 })['result']['value']
                 assert payload==value,(payload,value)
                 assert not any(n['nodeName']=='A' for n in nodes)
-                if snapshots and value==expected:
-                    page.screenshot(path=snapshots)
+                card = next(n for n in nodes if n['nodeName']=='SECTION')
+                bounds = cdp.send('DOM.getBoxModel', {'nodeId':card['nodeId']})['model']['border']
+                assert min(bounds[::2]) >= 0 and max(bounds[::2]) <= page.viewport_size['width']
+                assert min(bounds[1::2]) >= 0 and max(bounds[1::2]) <= page.viewport_size['height']
+                if preview is not None:
+                    snapshot(preview)
+                if check_copy:
+                    context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=base)
+                    button = next(n for n in nodes if n['nodeName']=='BUTTON'
+                                  and any(k.get('nodeValue')=='复制内容' for k in tree(n)))
+                    box = cdp.send('DOM.getBoxModel', {'nodeId':button['nodeId']})['model']['border']
+                    page.mouse.click((box[0]+box[4])/2, (box[1]+box[5])/2)
+                    page.wait_for_function(
+                        'async expected => (await navigator.clipboard.readText()) === expected',
+                        arg=value, timeout=5000,
+                    )
             else:
                 assert not any(n['nodeName']=='TEXTAREA' for n in nodes)
             page.keyboard.press('Escape')
             assert not rendered(), 'Escape did not close the bubble'
             print('PASS',src,kind,flush=True)
-        dispatch(base+'/tests/demo-qr.png','已解析二维码',expected)
+        # The hosted Windows headless job supplies native-font screenshots.
+        # Its clipboard isn't stable; verify exact clipboard text in the Linux job.
+        dispatch(base+'/tests/demo-qr.png','已解析二维码',expected,preview='',check_copy=sys.platform != 'win32')
         dispatch(other_url,'已解析二维码',expected)
         dispatch(base+'/tests/text-only-qr.png','已解析二维码','javascript:alert("仍然只作为文本")')
         dispatch(base+'/tests/no-qr.png','没有识别到二维码')
@@ -176,6 +197,12 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             assert post[4:]==[360,360], post
         assert any(origin==base and cookie is None and referer is None for origin,cookie,referer in requests), requests
 
+        page.set_viewport_size({'width':320,'height':560})
+        page.emulate_media(color_scheme='dark')
+        dispatch(base+'/tests/demo-qr.png','已解析二维码',expected,posts=2,preview='-dark-narrow')
+        page.set_viewport_size({'width':1000,'height':800})
+        page.emulate_media(color_scheme='light')
+
         # A browser-internal tab blocks script injection. Keep the permission
         # failure visible via the isolated extension result tab.
         page.goto('chrome://version')
@@ -187,4 +214,7 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             }""", base+'/tests/demo-qr.png')
         view=new_result.value
         view.get_by_role('heading',name='无法读取这张图片').wait_for()
+        if snapshots:
+            target = Path(snapshots)
+            view.screenshot(path=target.with_name(target.stem + '-standalone' + target.suffix))
         print('PASS browser-internal page falls back to the isolated result tab',flush=True)
