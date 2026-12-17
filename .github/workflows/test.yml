@@ -96,3 +96,14 @@ jobs:
         run: python tests/upgrade-package.py install-input upgrade-baseline
         env:
           PYTHONUTF8: '1'
+      - name: Capture the result UI with Windows fonts
+        run: python tests/browser-smoke.py
+        env:
+          PYTHONUTF8: '1'
+          QR_SMOKE_OUTPUT: qr-lite-windows.png
+      - uses: actions/upload-artifact@v6
+        if: success()
+        with:
+          name: qr-lite-windows-ui
+          path: qr-lite-windows*.png
+          if-no-files-found: error

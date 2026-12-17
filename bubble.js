@@ -137,11 +137,25 @@ function displayBubble(result, anchor) {
       const {width,height} = card.getBoundingClientRect();
       if (width < 100 || height < 20 || getComputedStyle(host).position !== 'fixed') return false;
       const clamp = (val, lo, hi) => Math.min(Math.max(lo, val), Math.max(lo, hi));
-      const x = anchor ? anchor.x + anchor.w + 10 : (innerWidth - width) / 2;
-      const y = anchor ? anchor.y : 18;
-      const left = anchor && x + width > innerWidth - 10 ? anchor.x - width - 10 : x;
-      host.style.setProperty('--qr-lite-left', Math.round(clamp(left, 10, innerWidth - width - 10)) + 'px', 'important');
-      host.style.setProperty('--qr-lite-top', Math.round(clamp(y, 10, innerHeight - height - 10)) + 'px', 'important');
+      const gap = 10;
+      let x = (innerWidth - width) / 2, y = 18;
+      if (anchor) {
+        const right = anchor.x + anchor.w + gap;
+        const left = anchor.x - width - gap;
+        if (right + width <= innerWidth - gap || left >= gap) {
+          x = right + width <= innerWidth - gap ? right : left;
+          y = anchor.y;
+        } else {
+          x = anchor.x + (anchor.w - width) / 2;
+          const below = anchor.y + anchor.h + gap;
+          const belowRoom = innerHeight - gap - below;
+          const aboveRoom = anchor.y - 2 * gap;
+          y = belowRoom >= height || belowRoom >= aboveRoom
+            ? below : anchor.y - gap - height;
+        }
+      }
+      host.style.setProperty('--qr-lite-left', Math.round(clamp(x, gap, innerWidth - width - gap)) + 'px', 'important');
+      host.style.setProperty('--qr-lite-top', Math.round(clamp(y, gap, innerHeight - height - gap)) + 'px', 'important');
       return true;
     };
     if (!place()) { remove(); return false; }
