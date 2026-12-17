@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from playwright.sync_api import sync_playwright
@@ -169,13 +170,18 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
                                   and any(k.get('nodeValue')=='复制内容' for k in tree(n)))
                     box = cdp.send('DOM.getBoxModel', {'nodeId':button['nodeId']})['model']['border']
                     page.mouse.click((box[0]+box[4])/2, (box[1]+box[5])/2)
-                    assert page.evaluate('navigator.clipboard.readText()') == value
+                    page.wait_for_function(
+                        'async expected => (await navigator.clipboard.readText()) === expected',
+                        arg=value, timeout=5000,
+                    )
             else:
                 assert not any(n['nodeName']=='TEXTAREA' for n in nodes)
             page.keyboard.press('Escape')
             assert not rendered(), 'Escape did not close the bubble'
             print('PASS',src,kind,flush=True)
-        dispatch(base+'/tests/demo-qr.png','已解析二维码',expected,preview='',check_copy=True)
+        # The hosted Windows headless job supplies native-font screenshots.
+        # Its clipboard isn't stable; verify exact clipboard text in the Linux job.
+        dispatch(base+'/tests/demo-qr.png','已解析二维码',expected,preview='',check_copy=sys.platform != 'win32')
         dispatch(other_url,'已解析二维码',expected)
         dispatch(base+'/tests/text-only-qr.png','已解析二维码','javascript:alert("仍然只作为文本")')
         dispatch(base+'/tests/no-qr.png','没有识别到二维码')
