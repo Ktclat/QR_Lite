@@ -34,7 +34,7 @@ async function render() {
     document.getElementById('response').hidden = false;
   } else if (record.kind === 'none') {
     heading.textContent = '没有识别到二维码';
-    detail.textContent = (record.source === 'local-fallback' ? '原图不能上传，已尝试本地识别。' : '') + '请让整张二维码和白边完整显示后再解析。';
+    detail.textContent = (record.source === 'local-fallback' ? '已尝试本地识别。' : '') + '请让整张二维码和白边完整显示后再解析。';
   } else if (record.kind === 'service-error') {
     heading.textContent = '草料解析暂不可用';
     detail.textContent = '可稍后再试，或回到原网页选择本地解析。';

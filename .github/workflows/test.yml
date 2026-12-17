@@ -58,7 +58,7 @@ jobs:
         if: success()
         with:
           name: qr-lite-smoke
-          path: qr-lite-smoke.png
+          path: qr-lite-smoke*.png
           if-no-files-found: error
 
   windows-install:
