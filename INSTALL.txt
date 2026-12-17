@@ -1,4 +1,4 @@
-QR Lite 0.3.3  |  Windows Chrome / Edge
+QR Lite 0.3.4  |  Windows Chrome / Edge
 
 1. 先对 ZIP 选择「全部解压缩」，不要在压缩包里直接操作。
 2. 打开 chrome://extensions 或 edge://extensions。
@@ -8,3 +8,6 @@ QR Lite 0.3.3  |  Windows Chrome / Edge
 
 如果报「清单文件缺失」，请确认选中的目录直接含 manifest.json。
 如果管理员策略禁止安装，请联系管理员，不要关闭安全功能。
+
+升级已有版本：备份原安装目录，把新版解压后的文件复制到原目录并替换同名文件。
+在扩展管理页点原 QR Lite 卡片的「重新加载」，确认版本。不要再点「加载已解压的扩展程序」。

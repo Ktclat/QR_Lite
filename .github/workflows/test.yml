@@ -28,7 +28,7 @@ jobs:
         id: build
         run: bash scripts/package-extension.sh
       - uses: actions/upload-artifact@v6
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         with:
           name: ${{ steps.build.outputs.name }}
           path: dist/
@@ -64,7 +64,7 @@ jobs:
   windows-install:
     name: Load packaged extension on Windows
     needs: package
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-2022
     timeout-minutes: 8
     steps:
@@ -85,5 +85,14 @@ jobs:
           python -m playwright install chromium --no-shell
       - name: Verify ZIP and load the unmodified extension
         run: python tests/install-package.py install-input
+        env:
+          PYTHONUTF8: '1'
+      - uses: actions/checkout@v6
+        with:
+          ref: 212365a5e5483a1c76c78e4dd33894bffc68e5a6
+          path: upgrade-baseline
+          persist-credentials: false
+      - name: Upgrade the original installation without duplicating it
+        run: python tests/upgrade-package.py install-input upgrade-baseline
         env:
           PYTHONUTF8: '1'
