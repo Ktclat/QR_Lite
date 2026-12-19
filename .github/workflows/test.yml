@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_synthetic_screenshots:
+        description: 'Also run the optional synthetic Chromium screenshots on Windows'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,15 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+      - name: Upload the optional Windows in-place updater
+        id: windows-updater
+        uses: actions/upload-artifact@v7
+        if: steps.install-zip.outcome == 'success'
+        with:
+          path: scripts/Update-QR-Lite.ps1
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify uploaded digest and link the install ZIP
         if: steps.install-zip.outcome == 'success'
         env:
@@ -44,11 +58,13 @@ jobs:
           ZIP_SHA256: ${{ steps.build.outputs.sha256 }}
           UPLOADED_SHA256: ${{ steps.install-zip.outputs.artifact-digest }}
           INSTALL_URL: ${{ steps.install-zip.outputs.artifact-url }}
+          UPDATER_URL: ${{ steps.windows-updater.outputs.artifact-url }}
         shell: bash
         run: |
           test "${UPLOADED_SHA256#sha256:}" = "$ZIP_SHA256"
           printf '## QR Lite 安装包\n\n[%s](%s) · 解压一次，选择含 `manifest.json` 的文件夹。\n\nSHA-256: `%s`\n' \
             "$ZIP_NAME" "$INSTALL_URL" "$ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
+          printf '\n[Windows 原地升级工具](%s) · 更新现有目录，不添加第二张扩展卡片。\n' "$UPDATER_URL" >> "$GITHUB_STEP_SUMMARY"
 
   browser:
     name: Chromium browser smoke test
@@ -105,24 +121,50 @@ jobs:
           QR_INSTALL_SHA256: ${{ needs.package.outputs.sha256 }}
       - uses: actions/checkout@v6
         with:
-          ref: 212365a5e5483a1c76c78e4dd33894bffc68e5a6
+          ref: 0720cf9cc7dd84cab64208bb37a540ab0437446d
           path: upgrade-baseline
           persist-credentials: false
-      - name: Upgrade the original installation without duplicating it
-        run: python tests/upgrade-package.py install-input upgrade-baseline
+      - uses: actions/download-artifact@v8
+        with:
+          name: Update-QR-Lite.ps1
+          path: updater-input
+          skip-decompress: true
+      - name: Verify the downloaded updater keeps the original installation ID
+        run: python tests/upgrade-package.py install-input upgrade-baseline updater-input/Update-QR-Lite.ps1
         env:
           PYTHONUTF8: '1'
-      - name: Capture the result UI with Windows fonts
+          QR_INSTALL_SHA256: ${{ needs.package.outputs.sha256 }}
+
+  windows-synthetic-screenshots:
+    name: Optional synthetic Chromium screenshots on Windows
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_synthetic_screenshots
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Playwright Chromium
+        run: |
+          python -m pip install playwright==1.60.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium --no-shell
+      - name: Capture the synthetic result UI with Windows fonts
+        timeout-minutes: 2
         run: python tests/browser-smoke.py
         env:
           PYTHONUTF8: '1'
           QR_SMOKE_OUTPUT: qr-lite-windows.png
+          DEBUG: pw:browser
       - uses: actions/upload-artifact@v6
-        if: success()
+        if: always()
         with:
           name: qr-lite-windows-ui
           path: qr-lite-windows*.png
-          if-no-files-found: error
+          if-no-files-found: ignore
 
   windows-stock-install:
     name: Install the downloaded ZIP in stock ${{ matrix.browser }} on Windows

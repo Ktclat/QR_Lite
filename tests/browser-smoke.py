@@ -16,7 +16,8 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from time import sleep
+from playwright.sync_api import Error, sync_playwright
 
 root = Path(__file__).resolve().parent.parent
 expected = (root / 'tests/payload.txt').read_text(encoding='utf-8')
@@ -63,7 +64,11 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             settings.goto('chrome-extension://' + loaded['id'] + '/result.html')
             with contextlib.suppress(Exception):
                 print('Extension page handshake:',settings.evaluate(
-                    "() => chrome.runtime.sendMessage({type:'qr-lite:ready'})"),flush=True)
+                    """() => Promise.race([
+                        chrome.runtime.sendMessage({type:'qr-lite:ready'}),
+                        new Promise((_, reject) => setTimeout(
+                            () => reject(new Error('No worker handshake within 3 seconds')), 3000))
+                    ])"""),flush=True)
             settings.close()
             workers = context.service_workers
             return workers[0] if workers else context.wait_for_event('serviceworker', timeout=12000)
@@ -86,10 +91,26 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             print('Browser targets:',json.dumps(session.send('Target.getTargets')),flush=True)
             raise
 
+    def evaluate_at_worker_startup(worker, expression):
+        # Playwright's worker handle survives a restart; the next evaluate
+        # waits for the new execution context. Only use this for idempotent
+        # startup reads or initial test setup, never replay a QR action.
+        for attempt in range(3):
+            try:
+                return worker.evaluate(expression)
+            except Error as exc:
+                if 'Service worker restarted' not in str(exc) or attempt == 2:
+                    raise
+                print('Retrying after a Chromium worker startup restart', flush=True)
+                sleep(0.25)
+
     with browser(root, temp / 'unmodified') as installed:
         worker = find_worker(installed, root)
-        assert worker.evaluate('chrome.runtime.getManifest().host_permissions')==['https://api.2dcode.biz/*']
-        assert worker.evaluate('typeof chrome.contextMenus.create') == 'function'
+        permissions, menu_api = evaluate_at_worker_startup(
+            worker, '() => [chrome.runtime.getManifest().host_permissions, typeof chrome.contextMenus.create]'
+        )
+        assert permissions == ['https://api.2dcode.biz/*']
+        assert menu_api == 'function'
         print('PASS shipped extension service worker loads with only the official API host', flush=True)
 
     ext = temp / 'integration-ext'
@@ -117,9 +138,9 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
                 if node.get('shadowRootType') == 'closed'
                 for child in tree(node)
             ]
-        worker.evaluate('''() => {
+        evaluate_at_worker_startup(worker, '''() => {
             globalThis.apiPosts = [];
-            globalThis.fetch = async (url, opts) => {
+            globalThis.fetch = globalThis.qrSmokeFetch = async (url, opts) => {
                 const image = opts.body.get('file');
                 const bitmap = await createImageBitmap(image);
                 apiPosts.push([String(url), opts.method, opts.credentials, image.type, bitmap.width, bitmap.height]);
@@ -140,6 +161,9 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             before=len(context.pages)
             worker.evaluate("""async ({srcUrl,online})=>{
                 const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+                if (!globalThis.qrSmokeFetch || globalThis.fetch !== globalThis.qrSmokeFetch) {
+                    throw new Error('Synthetic fetch stub was lost; not dispatching a QR action');
+                }
                 return handleMenu({menuItemId: online ? 'read-qr-image-caoliao' : 'read-qr-image', srcUrl, frameId:0},tab);
             }""", {'srcUrl':src,'online':online})
             nodes=rendered()
