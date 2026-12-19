@@ -28,7 +28,7 @@ Chrome / Edge 桌面扩展。右键网页中的二维码图片，选择 **QR Lit
 - **解析二维码**：将所选图片发送给[草料二维码](https://cli.im/open-api/qrcode-api/read-qr-code.html)识别。无法读取原图时改用本地解析，不上传网页截图。
 - **本地解析二维码**：在浏览器内识别，不上传图片。登录码、支付码等敏感内容建议用这项。
 
-不直接识别视频、CSS 背景或 Canvas。部分受限页面会在独立结果页显示。QR Lite 不是草料官方扩展。
+不直接识别视频、CSS 背景或 Canvas。部分受限页面会在独立结果页显示。QR Lite 不是草料官方扩展。[完整隐私说明](https://github.com/Ktclat/QR_Lite/blob/main/PRIVACY.md)。
 
 ## 开发与许可证
 

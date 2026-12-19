@@ -58,9 +58,11 @@ $stage = Join-Path $root.Parent.FullName ('.qr-lite-stage-' + $nonce)
 $backup = Join-Path $root.Parent.FullName ($root.Name + '.backup-' + $nonce)
 $stream = [IO.File]::Open($zip.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 try {
-    if ($stream.Length -gt 16MB -or (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ine $Sha256) {
-        throw 'ZIP differs from the Actions checksum or exceeds the size limit. Nothing was changed.'
-    }
+    if ($stream.Length -gt 16MB) { throw 'ZIP exceeds the size limit. Nothing was changed.' }
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '') }
+    finally { $hasher.Dispose() }
+    if ($digest -ine $Sha256) { throw 'ZIP differs from the Actions checksum. Nothing was changed.' }
     $stream.Position = 0
     $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read, $true)
     try {
@@ -81,13 +83,23 @@ try {
             if (-not $seen.ContainsKey($file)) { throw "Missing expected ZIP entry: $file" }
         }
         [void][IO.Directory]::CreateDirectory($stage)
+        $buffer = New-Object byte[] 65536
         foreach ($file in $files) {
             $target = Join-Path $stage ($file.Replace([char]'/', [IO.Path]::DirectorySeparatorChar))
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-            $inputStream = $archive.GetEntry($file).Open()
+            $entry = $archive.GetEntry($file)
+            $inputStream = $entry.Open()
             try {
                 $out = [IO.File]::Open($target, [IO.FileMode]::CreateNew)
-                try { $inputStream.CopyTo($out) } finally { $out.Dispose() }
+                try {
+                    $bytes = 0L
+                    while (($read = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                        $bytes += $read
+                        if ($bytes -gt $entry.Length) { throw "Invalid expanded ZIP entry: $file" }
+                        $out.Write($buffer, 0, $read)
+                    }
+                    if ($bytes -ne $entry.Length) { throw "Incomplete ZIP entry: $file" }
+                } finally { $out.Dispose() }
             } finally { $inputStream.Dispose() }
         }
         $new = Read-QRManifest (Join-Path $stage 'manifest.json')
