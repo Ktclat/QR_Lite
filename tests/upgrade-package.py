@@ -72,6 +72,27 @@ with TemporaryDirectory(prefix="qr-lite-upgrade-") as tmp, sync_playwright() as 
             (unrelated / "marker.txt").write_text("keep")
             upgrade(unrelated, archive_path, digest, False, "manifest.json")
             assert list(unrelated.iterdir()) == [unrelated / "marker.txt"]
+            managed = root / "BrowserProfile" / "Extensions" / ("a" * 32) / "0.3.5_0"
+            managed.mkdir(parents=True)
+            shutil.copyfile(installation / "manifest.json", managed / "manifest.json")
+            managed_files = files(managed)
+            upgrade(managed, archive_path, digest, False, "browser-managed")
+            assert files(managed) == managed_files
+            upgraded_manifest = json.loads((installation / "manifest.json").read_text(encoding="utf-8"))
+            upgraded_manifest["update_url"] = "https://example.invalid/update"
+            managed_copy = root / "copied-store-style-installation"
+            managed_copy.mkdir()
+            (managed_copy / "manifest.json").write_text(json.dumps(upgraded_manifest), encoding="utf-8")
+            store_files = files(managed_copy)
+            upgrade(managed_copy, archive_path, digest, False, "store identity")
+            assert files(managed_copy) == store_files
+            junction = root / "junction"
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(junction), str(installation)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                upgrade(junction, archive_path, digest, False, "not a drive root or link")
+            finally:
+                junction.rmdir()
             upgrade(installation, archive_path, "0" * 64, False, "Actions checksum")
             for entry in [archive.name, "../outside.txt"]:
                 bad = root / "invalid.zip"
@@ -90,6 +111,13 @@ with TemporaryDirectory(prefix="qr-lite-upgrade-") as tmp, sync_playwright() as 
                 for entry in zipped.infolist() if not entry.is_dir()
             }
             upgrade(installation, archive_path, digest, False, "already installed or newer")
+            downgrade = root / ("QR_Lite-" + old["version"] + ".zip")
+            with ZipFile(downgrade, "w") as previous:
+                for entry in zipped.infolist():
+                    if not entry.is_dir():
+                        previous.write(backup / entry.filename, entry.filename)
+            upgrade(installation, downgrade, sha256(downgrade.read_bytes()).hexdigest(),
+                    False, "already installed or newer")
             assert list(root.glob("*.backup-*")) == [backup]
             card.locator("#dev-reload-button").click()
             expect(card.locator("#version")).to_have_text(new["version"])

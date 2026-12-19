@@ -24,6 +24,20 @@ if ($root -isnot [IO.DirectoryInfo] -or $null -eq $root.Parent -or
     ($root.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'InstallDir must name the existing QR Lite directory, not a drive root or link.'
 }
+# Do not touch anything installed or managed by the browser, even with a custom profile.
+$managedProfile = '\\(?:Google\\Chrome(?: Beta| Dev| SxS)?|Microsoft\\Edge(?: Beta| Dev| SxS)?)\\User Data(?:\\|$)'
+$managedVersion = '\\Extensions\\[a-p]{32}\\\d+(?:\.\d+){1,3}(?:_\d+)?(?:\\|$)'
+if ($root.FullName -match $managedProfile -or $root.FullName -match $managedVersion) {
+    throw 'Do not select a browser-managed profile or extension directory.'
+}
+for ($dir = $root.Parent; $null -ne $dir; $dir = $dir.Parent) {
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'The installation directory cannot be inside a redirected directory.'
+    }
+}
+if (Test-Path -LiteralPath (Join-Path $root.FullName '_metadata')) {
+    throw 'Do not select a browser-managed profile or extension directory.'
+}
 if ($zip -isnot [IO.FileInfo] -or $zip.Extension -ine '.zip') { throw 'ZipPath must name the official Actions ZIP.' }
 if ($zip.FullName.StartsWith(($root.FullName + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Keep the installer ZIP outside the existing extension directory.'
