@@ -12,7 +12,8 @@ jobs:
   package:
     name: Package extension
     outputs:
-      name: ${{ steps.build.outputs.name }}
+      name: ${{ steps.build.outputs.name }}.zip
+      sha256: ${{ steps.build.outputs.sha256 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -27,14 +28,27 @@ jobs:
       - name: Build and verify extension ZIP
         id: build
         run: bash scripts/package-extension.sh
-      - uses: actions/upload-artifact@v6
+      - name: Upload the install ZIP without an outer archive
+        id: install-zip
+        uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         with:
-          name: ${{ steps.build.outputs.name }}
-          path: dist/
+          path: dist/${{ steps.build.outputs.name }}.zip
+          archive: false
           if-no-files-found: error
-          compression-level: 0
           retention-days: 30
+      - name: Verify uploaded digest and link the install ZIP
+        if: steps.install-zip.outcome == 'success'
+        env:
+          ZIP_NAME: ${{ steps.build.outputs.name }}.zip
+          ZIP_SHA256: ${{ steps.build.outputs.sha256 }}
+          UPLOADED_SHA256: ${{ steps.install-zip.outputs.artifact-digest }}
+          INSTALL_URL: ${{ steps.install-zip.outputs.artifact-url }}
+        shell: bash
+        run: |
+          test "${UPLOADED_SHA256#sha256:}" = "$ZIP_SHA256"
+          printf '## QR Lite 安装包\n\n[%s](%s) · 解压一次，选择含 `manifest.json` 的文件夹。\n\nSHA-256: `%s`\n' \
+            "$ZIP_NAME" "$INSTALL_URL" "$ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
 
   browser:
     name: Chromium browser smoke test
@@ -75,6 +89,7 @@ jobs:
         with:
           name: ${{ needs.package.outputs.name }}
           path: install-input
+          skip-decompress: true
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -87,6 +102,7 @@ jobs:
         run: python tests/install-package.py install-input
         env:
           PYTHONUTF8: '1'
+          QR_INSTALL_SHA256: ${{ needs.package.outputs.sha256 }}
       - uses: actions/checkout@v6
         with:
           ref: 212365a5e5483a1c76c78e4dd33894bffc68e5a6
@@ -107,3 +123,54 @@ jobs:
           name: qr-lite-windows-ui
           path: qr-lite-windows*.png
           if-no-files-found: error
+
+  windows-stock-install:
+    name: Install the downloaded ZIP in stock ${{ matrix.browser }} on Windows
+    needs: package
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: windows-2022
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.package.outputs.name }}
+          path: install-input
+          skip-decompress: true
+      - name: Verify the downloaded ZIP and extract once
+        shell: pwsh
+        env:
+          ZIP_NAME: ${{ needs.package.outputs.name }}
+          ZIP_SHA256: ${{ needs.package.outputs.sha256 }}
+        run: |
+          $zip = Join-Path 'install-input' $env:ZIP_NAME
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $env:ZIP_SHA256) {
+            throw 'Downloaded ZIP differs from build output'
+          }
+          $root = Join-Path $env:RUNNER_TEMP '扫码扩展 QR Lite'
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'manifest.json') -PathType Leaf)) {
+            throw 'manifest.json is missing after one extraction'
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "QR_INSTALL_ROOT=$root"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.60.0 pywinauto==0.6.9 pillow==12.2.0
+      - name: Load unpacked and resolve a synthetic QR from the real context menu
+        run: python tests/windows-stock-install.py "$env:QR_INSTALL_ROOT"
+        env:
+          PYTHONUTF8: '1'
+          QR_STOCK_BROWSER: ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: qr-lite-windows-${{ matrix.browser }}-evidence
+          path: evidence/*.png
+          if-no-files-found: ignore

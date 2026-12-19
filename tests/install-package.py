@@ -1,6 +1,7 @@
 """Verify the published installation ZIP in a clean Chromium profile."""
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -12,8 +13,11 @@ artifact = Path(sys.argv[1])
 archives = list(artifact.glob("QR_Lite-*.zip"))
 assert len(archives) == 1, archives
 archive = archives[0]
-digest, name = archive.with_suffix(".zip.sha256").read_text(encoding="utf-8").split()
-assert name == archive.name and sha256(archive.read_bytes()).hexdigest() == digest
+digest = os.environ.get("QR_INSTALL_SHA256")
+if digest is None:
+    digest, name = archive.with_suffix(".zip.sha256").read_text(encoding="utf-8").split()
+    assert name == archive.name
+assert sha256(archive.read_bytes()).hexdigest() == digest, "Downloaded ZIP differs from build output"
 with TemporaryDirectory(prefix="qr-lite-") as tmp, sync_playwright() as p:
     temp = Path(tmp)
     extension = (temp / "Extracted ZIP").resolve()

@@ -29,5 +29,6 @@ unzip -p "$tmp/$name.zip" manifest.json | cmp - "$install/manifest.json"
 cp -- "$tmp/$name.zip" "$out/$name.zip"
 (cd "$out" && sha256sum "$name.zip" | tee "$name.zip.sha256" && sha256sum -c "$name.zip.sha256")
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
-  printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+  read -r digest _ < "$out/$name.zip.sha256"
+  printf 'name=%s\nsha256=%s\n' "$name" "$digest" >> "$GITHUB_OUTPUT"
 fi
