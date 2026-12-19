@@ -64,7 +64,11 @@ with TemporaryDirectory() as temp, sync_playwright() as p:
             settings.goto('chrome-extension://' + loaded['id'] + '/result.html')
             with contextlib.suppress(Exception):
                 print('Extension page handshake:',settings.evaluate(
-                    "() => chrome.runtime.sendMessage({type:'qr-lite:ready'})"),flush=True)
+                    """() => Promise.race([
+                        chrome.runtime.sendMessage({type:'qr-lite:ready'}),
+                        new Promise((_, reject) => setTimeout(
+                            () => reject(new Error('No worker handshake within 3 seconds')), 3000))
+                    ])"""),flush=True)
             settings.close()
             workers = context.service_workers
             return workers[0] if workers else context.wait_for_event('serviceworker', timeout=12000)

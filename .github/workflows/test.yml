@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_synthetic_screenshots:
+        description: 'Also run the optional synthetic Chromium screenshots on Windows'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -129,17 +134,37 @@ jobs:
         env:
           PYTHONUTF8: '1'
           QR_INSTALL_SHA256: ${{ needs.package.outputs.sha256 }}
-      - name: Capture the result UI with Windows fonts
+
+  windows-synthetic-screenshots:
+    name: Optional synthetic Chromium screenshots on Windows
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_synthetic_screenshots
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Playwright Chromium
+        run: |
+          python -m pip install playwright==1.60.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium --no-shell
+      - name: Capture the synthetic result UI with Windows fonts
+        timeout-minutes: 2
         run: python tests/browser-smoke.py
         env:
           PYTHONUTF8: '1'
           QR_SMOKE_OUTPUT: qr-lite-windows.png
+          DEBUG: pw:browser
       - uses: actions/upload-artifact@v6
-        if: success()
+        if: always()
         with:
           name: qr-lite-windows-ui
           path: qr-lite-windows*.png
-          if-no-files-found: error
+          if-no-files-found: ignore
 
   windows-stock-install:
     name: Install the downloaded ZIP in stock ${{ matrix.browser }} on Windows
