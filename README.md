@@ -32,4 +32,6 @@ Chrome / Edge 桌面扩展。右键网页中的二维码图片，选择 **QR Lit
 
 ## 开发与许可证
 
-运行 `node --test tests/*.test.cjs` 执行单元测试。项目采用 [MIT](LICENSE) 许可证；内置 jsQR 采用 [Apache-2.0](vendor/jsQR.LICENSE)。
+运行 `node --test tests/*.test.cjs` 执行单元测试。项目自有内容采用 [MITNC-1.0](LICENSE)；内置 jsQR 采用 [Apache-2.0](vendor/jsQR.LICENSE)。
+
+本仓库中 Ktclat 有权重新授权的原创内容，自本次变更起采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE，排除 Anthropic 及其相关方，不是 OSI 开源许可证）。第三方内容仍适用各自原许可；已按 MIT 发布的历史版本不受影响。
